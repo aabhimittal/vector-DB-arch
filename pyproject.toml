@@ -16,6 +16,7 @@ dependencies = ["numpy>=1.23"]
 [project.optional-dependencies]
 transformers = ["sentence-transformers>=2.2"]
 chroma = ["chromadb>=0.5"]
+serving = ["vllm>=0.11", "lmcache>=0.5"]  # real LMCache KV cache; GPU only
 dev = ["pytest>=7.0"]
 
 [tool.setuptools.packages.find]

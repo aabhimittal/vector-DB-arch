@@ -228,6 +228,36 @@ Run it: `python examples/lmcache_rag_demo.py`,
 > a simulation, not a trained model; the offline hashing embedder matches
 > near-lexical paraphrases (trained embedders widen this to true semantics).
 
+### Running the *real* LMCache on GPU
+
+The CPU cache above is LMCache-*inspired*. To use the genuine
+[LMCache](https://github.com/lmcache/lmcache) KV cache, `vecdb/integrations/`
+provides an optional adapter that wires this repo's retrieval into a **vLLM**
+engine with LMCache's KV connector enabled — so two layers stack: the CPU
+`SemanticCache` (L0: skip retrieval+generation on a near-duplicate query) in front
+of LMCache's KV reuse (L1/L2: reuse the KV of shared context chunks, cutting TTFT).
+
+```python
+from vecdb.integrations import LMCachevLLMEngine, RAGKVServer   # pip install vecdb[serving]
+from vecdb.cache import SemanticCache
+
+engine = LMCachevLLMEngine(model="Qwen/Qwen2.5-1.5B-Instruct", chunk_size=256)
+server = RAGKVServer(col, engine, semantic_cache=SemanticCache(embedder=emb))
+print(server.answer("how does LMCache reduce TTFT?").answer)
+```
+
+It imports `vllm`/`lmcache` lazily (safe to import on CPU) and needs a CUDA GPU.
+Ready-to-run notebooks (pinned to `vllm==0.24.0` + `lmcache==0.5.1`) install the
+stack, build the corpus, start the real engine (Qwen2.5-1.5B fits a free T4), and
+measure cold-vs-warm KV reuse:
+
+| Notebook | Launch |
+| --- | --- |
+| [`lmcache_vllm_colab.ipynb`](notebooks/lmcache_vllm_colab.ipynb) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/aabhimittal/vector-DB-arch/blob/claude/vector-database-architecture-0mfl5o/notebooks/lmcache_vllm_colab.ipynb) |
+| [`lmcache_vllm_kaggle.ipynb`](notebooks/lmcache_vllm_kaggle.ipynb) | [![Open in Kaggle](https://kaggle.com/static/images/open-in-kaggle.svg)](https://www.kaggle.com/kernels/welcome?src=https://github.com/aabhimittal/vector-DB-arch/blob/claude/vector-database-architecture-0mfl5o/notebooks/lmcache_vllm_kaggle.ipynb) |
+
+(After this branch merges, update the badge links' `blob/claude/...` path to `blob/main`.)
+
 ## Design notes
 
 - **Why store unit vectors for cosine?** The HNSW graph normalises on insert so
