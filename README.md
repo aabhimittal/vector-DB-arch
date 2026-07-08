@@ -228,6 +228,31 @@ Run it: `python examples/lmcache_rag_demo.py`,
 > a simulation, not a trained model; the offline hashing embedder matches
 > near-lexical paraphrases (trained embedders widen this to true semantics).
 
+### Running the *real* LMCache on GPU
+
+The CPU cache above is LMCache-*inspired*. To use the genuine
+[LMCache](https://github.com/lmcache/lmcache) KV cache, `vecdb/integrations/`
+provides an optional adapter that wires this repo's retrieval into a **vLLM**
+engine with LMCache's KV connector enabled — so two layers stack: the CPU
+`SemanticCache` (L0: skip retrieval+generation on a near-duplicate query) in front
+of LMCache's KV reuse (L1/L2: reuse the KV of shared context chunks, cutting TTFT).
+
+```python
+from vecdb.integrations import LMCachevLLMEngine, RAGKVServer   # pip install vecdb[serving]
+from vecdb.cache import SemanticCache
+
+engine = LMCachevLLMEngine(model="Qwen/Qwen2.5-1.5B-Instruct", chunk_size=256)
+server = RAGKVServer(col, engine, semantic_cache=SemanticCache(embedder=emb))
+print(server.answer("how does LMCache reduce TTFT?").answer)
+```
+
+It imports `vllm`/`lmcache` lazily (safe to import on CPU) and needs a CUDA GPU.
+Ready-to-run notebooks are in [`notebooks/`](notebooks/):
+**[`lmcache_vllm_colab.ipynb`](notebooks/lmcache_vllm_colab.ipynb)** (Colab, T4) and
+**[`lmcache_vllm_kaggle.ipynb`](notebooks/lmcache_vllm_kaggle.ipynb)** (Kaggle GPU) —
+each installs the stack, builds the corpus, starts the real engine, and measures
+cold-vs-warm KV reuse.
+
 ## Design notes
 
 - **Why store unit vectors for cosine?** The HNSW graph normalises on insert so
