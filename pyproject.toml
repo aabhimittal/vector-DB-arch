@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vecdb"
+version = "0.1.0"
+description = "A novel, from-scratch vector database: HNSW, adaptive semantic chunking, and hybrid dense+sparse retrieval."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Abhishek Mittal" }]
+keywords = ["vector-database", "hnsw", "semantic-search", "rag", "bm25", "hybrid-search", "embeddings"]
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+transformers = ["sentence-transformers>=2.2"]
+dev = ["pytest>=7.0"]
+
+[tool.setuptools.packages.find]
+include = ["vecdb*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
