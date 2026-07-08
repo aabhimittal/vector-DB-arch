@@ -247,11 +247,16 @@ print(server.answer("how does LMCache reduce TTFT?").answer)
 ```
 
 It imports `vllm`/`lmcache` lazily (safe to import on CPU) and needs a CUDA GPU.
-Ready-to-run notebooks are in [`notebooks/`](notebooks/):
-**[`lmcache_vllm_colab.ipynb`](notebooks/lmcache_vllm_colab.ipynb)** (Colab, T4) and
-**[`lmcache_vllm_kaggle.ipynb`](notebooks/lmcache_vllm_kaggle.ipynb)** (Kaggle GPU) —
-each installs the stack, builds the corpus, starts the real engine, and measures
-cold-vs-warm KV reuse.
+Ready-to-run notebooks (pinned to `vllm==0.24.0` + `lmcache==0.5.1`) install the
+stack, build the corpus, start the real engine (Qwen2.5-1.5B fits a free T4), and
+measure cold-vs-warm KV reuse:
+
+| Notebook | Launch |
+| --- | --- |
+| [`lmcache_vllm_colab.ipynb`](notebooks/lmcache_vllm_colab.ipynb) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/aabhimittal/vector-DB-arch/blob/claude/vector-database-architecture-0mfl5o/notebooks/lmcache_vllm_colab.ipynb) |
+| [`lmcache_vllm_kaggle.ipynb`](notebooks/lmcache_vllm_kaggle.ipynb) | [![Open in Kaggle](https://kaggle.com/static/images/open-in-kaggle.svg)](https://www.kaggle.com/kernels/welcome?src=https://github.com/aabhimittal/vector-DB-arch/blob/claude/vector-database-architecture-0mfl5o/notebooks/lmcache_vllm_kaggle.ipynb) |
+
+(After this branch merges, update the badge links' `blob/claude/...` path to `blob/main`.)
 
 ## Design notes
 
