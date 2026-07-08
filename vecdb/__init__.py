@@ -19,13 +19,22 @@ from .chunking import (
     RecursiveChunker,
     SemanticChunker,
 )
+from .cache import (
+    CachedRAG,
+    ChunkArtifactCache,
+    ProductQuantizer,
+    ScalarQuantizer,
+    SemanticCache,
+)
 from .database import Collection, Database, QueryHit, Record
 from .distance import Metric
 from .embeddings import Embedder, HashingEmbedder, SentenceTransformerEmbedder
 from .fusion import reciprocal_rank_fusion
 from .index import FlatIndex, HNSWIndex, SearchResult, VectorIndex
+from .parallel import AutoregressiveGenerator, DiffusionGenerator, ParallelPipeline
+from .store import VecDBStore, VectorStore
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -48,4 +57,14 @@ __all__ = [
     "HNSWIndex",
     "SearchResult",
     "VectorIndex",
+    "VecDBStore",
+    "VectorStore",
+    "SemanticCache",
+    "CachedRAG",
+    "ChunkArtifactCache",
+    "ScalarQuantizer",
+    "ProductQuantizer",
+    "AutoregressiveGenerator",
+    "DiffusionGenerator",
+    "ParallelPipeline",
 ]
