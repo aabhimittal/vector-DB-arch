@@ -20,9 +20,11 @@ from .chunking import (
     SemanticChunker,
 )
 from .cache import (
+    AdaptiveGate,
     CachedRAG,
     ChunkArtifactCache,
     ProductQuantizer,
+    QueryPrefetcher,
     ScalarQuantizer,
     SemanticCache,
 )
@@ -30,11 +32,12 @@ from .database import Collection, Database, QueryHit, Record
 from .distance import Metric
 from .embeddings import Embedder, HashingEmbedder, SentenceTransformerEmbedder
 from .fusion import reciprocal_rank_fusion
-from .index import FlatIndex, HNSWIndex, SearchResult, VectorIndex
+from .index import FlatIndex, HNSWIndex, HNSWPQIndex, SearchResult, VectorIndex
 from .parallel import AutoregressiveGenerator, DiffusionGenerator, ParallelPipeline
-from .store import VecDBStore, VectorStore
+from .rerank import LateInteractionReranker, rerank_hits
+from .store import PQVectorStore, VecDBStore, VectorStore
 
-__version__ = "0.2.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "__version__",
@@ -55,11 +58,17 @@ __all__ = [
     "reciprocal_rank_fusion",
     "FlatIndex",
     "HNSWIndex",
+    "HNSWPQIndex",
     "SearchResult",
     "VectorIndex",
+    "LateInteractionReranker",
+    "rerank_hits",
     "VecDBStore",
+    "PQVectorStore",
     "VectorStore",
     "SemanticCache",
+    "AdaptiveGate",
+    "QueryPrefetcher",
     "CachedRAG",
     "ChunkArtifactCache",
     "ScalarQuantizer",

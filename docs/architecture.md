@@ -52,6 +52,66 @@ context cannot linger indefinitely and behaviour is reproducible run to run.
 - *Tiering* (`cache/tiers.py`): a bounded hot RAM tier spills cold payloads to a
   warm disk tier instead of discarding them.
 
+## 2b. Three self-optimising cache features
+
+Beyond the static mechanisms above, the cache carries three adaptive components,
+each targeting one objective and wired into `SemanticCache` as optional pieces
+(all off by default, so existing behaviour is unchanged):
+
+**`PQVectorStore` — memory.** A `VectorStore` that keeps each cached-query key as
+product-quantization *codes* instead of a float32 vector and searches them with
+asymmetric distance (ADC). It trains its codebooks once ``train_size`` keys have
+accumulated, then frees the originals. Measured **256× smaller** keys (512-d,
+m=8) at ~1.0 self-recall on the benchmark. To make the win real end-to-end, an
+eviction policy now declares `needs_vectors`; when it's `False` (LRU/LFU/TTL) the
+cache no longer duplicates the full embedding inside each entry.
+
+**`AdaptiveGate` — accuracy/stability.** The hit-threshold is not a constant to
+guess but a value to *learn*. Each verified hit (the caller reports whether the
+reused answer was actually correct) nudges the threshold to hold a target
+precision: false hits tighten it, sustained correct hits relax it to win back
+hit-rate. It converges from 0.80 toward the precision-holding threshold on the
+benchmark (≈0.84 achieved vs 0.85 target). It's a proportional controller over an
+EMA precision estimate — cheap, deterministic, bounded.
+
+**`QueryPrefetcher` — latency/throughput.** RAG query streams are sessionised, so
+the next query is often predictable. A first-order Markov model over cache keys
+("after A, which key came next?") names the likely-next keys on each lookup, and
+`SemanticCache.warm()` promotes them into the hot tier before they're asked for —
+turning would-be cold (warm-tier/disk) hits into hot ones. ~0.80 prediction
+precision on a sessionised stream in the benchmark.
+
+`benchmarks/novel_features_benchmark.py` exercises all three.
+
+## 2c. HNSW-PQ and late-interaction reranking
+
+Two more features round out the retrieval quality/memory story; together they form
+the classic **cheap-recall-then-precise-rerank** pipeline.
+
+**`HNSWPQIndex` — a memory-compressed ANN index** (`vecdb/index/hnsw_pq.py`).
+Where the semantic cache's `PQVectorStore` compresses *cache keys*, this
+compresses the *index itself*: an HNSW graph whose nodes are product-quantization
+codes instead of float32 vectors (FAISS's `HNSWPQ` idea). It inherits the graph
+algorithm from `HNSWIndex` unchanged and only swaps how distance is computed:
+**query→node** is asymmetric (ADC, query full precision vs coded node), while
+**node→node** during construction uses a precomputed symmetric distance table
+(`ProductQuantizer.symmetric_tables`) so building stays fast. It shrinks vector
+storage 16-32× (e.g. 375 KB → 12 KB for 1500×64d) at a recall cost that the code
+width `m` and `ef_search` trade off — recovered by a rerank stage.
+
+**`LateInteractionReranker` — ColBERT-style MaxSim** (`vecdb/rerank/`). Single
+pooled vectors blur *which* tokens matched, so a query for a rare identifier can
+lose to a topically-similar passage. Late interaction represents query and
+passage as *sets* of per-token vectors and scores them with MaxSim (each query
+token takes its best-matching passage token; sum those). Applied as a reranking
+stage over the top-N candidates it recovers exact-term precision: in the
+benchmark, pooled retrieval puts the (long, diluted) relevant passage first 0% of
+the time while MaxSim does 100%. `rerank_hits(query, hits)` reorders a retrieved
+`QueryHit` list. It is the ColBERT *mechanism* on the pluggable embedder, not a
+trained ColBERT checkpoint.
+
+`benchmarks/hnswpq_rerank_benchmark.py` exercises both.
+
 ## 3. Store adapter: vecdb and ChromaDB
 
 Everything talks to the `VectorStore` interface (`store/base.py`). `VecDBStore`
@@ -91,3 +151,8 @@ tok/s and pipelining lifts that to ~6,500 tok/s.
   `SentenceTransformerEmbedder`. Both satisfy the same interface.
 - Product-quantization recall is data-dependent; the reported numbers use
   clustered synthetic data as a stand-in for real (clustered) embeddings.
+- `HNSWPQIndex` compounds two approximations (graph + quantization), so its
+  recall@10 sits below an uncompressed HNSW; that is the intended memory trade,
+  and the late-interaction reranker is the recovery stage.
+- `LateInteractionReranker` implements ColBERT's MaxSim scoring on the offline
+  embedder's per-token vectors; it is not a trained ColBERT model.

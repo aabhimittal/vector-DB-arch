@@ -97,8 +97,10 @@ class HNSWIndex(VectorIndex):
         visited: set[int] = set(entry_points)
         candidates: list[tuple[float, int]] = []   # min-heap by distance
         result: list[tuple[float, int]] = []        # max-heap by distance (negated)
-        for ep in entry_points:
-            d = self._distance(query, self._vectors[ep])
+        # Seed via the batched query->node path so subclasses (e.g. HNSW-PQ) only
+        # override _distances for the query side and _distance for node<->node.
+        for ep, d in zip(entry_points, self._distances(query, list(entry_points))):
+            d = float(d)
             heapq.heappush(candidates, (d, ep))
             heapq.heappush(result, (-d, ep))
 

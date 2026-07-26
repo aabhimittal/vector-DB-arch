@@ -96,12 +96,14 @@ implements the parts that actually separate a production retrieval engine from a
 | `vecdb/embeddings.py` | `Embedder` interface, offline hashing embedder, optional transformers |
 | `vecdb/chunking.py` | Fixed, recursive, and adaptive **semantic** chunkers |
 | `vecdb/index/hnsw.py` | **HNSW** graph index from scratch |
+| `vecdb/index/hnsw_pq.py` | **HNSW-PQ**: product-quantized, memory-compressed HNSW |
 | `vecdb/index/flat.py` | Exact brute-force index (ground truth / small collections) |
+| `vecdb/rerank/` | ColBERT-style late-interaction (MaxSim) reranking |
 | `vecdb/bm25.py` | BM25 sparse lexical index with an inverted index |
 | `vecdb/fusion.py` | Reciprocal Rank Fusion (weighted) |
 | `vecdb/database.py` | `Collection` / `Database`, hybrid query, persistence |
-| `vecdb/store/` | Backend-agnostic `VectorStore` (built-in + optional ChromaDB) |
-| `vecdb/cache/` | Semantic cache, quantization, eviction, tiering, chunk-artifact reuse |
+| `vecdb/store/` | Backend-agnostic `VectorStore` (built-in, PQ-compressed, optional ChromaDB) |
+| `vecdb/cache/` | Semantic cache, quantization, eviction, tiering, adaptive gate, prefetch |
 | `vecdb/parallel/` | Diffusion-style decoding + retrieval/generation pipeline |
 
 ---
@@ -121,7 +123,7 @@ Requires Python ≥ 3.10.
 ```bash
 python examples/quickstart.py          # dense vs sparse vs hybrid search
 python benchmarks/recall_benchmark.py  # HNSW recall & selectivity vs brute force
-pytest -q                              # 56 tests (+1 skipped without chromadb)
+pytest -q                              # 88 tests (+1 skipped without chromadb)
 ```
 
 ### Using real semantic embeddings
@@ -161,6 +163,32 @@ index wins.
 
 ---
 
+## Memory-compressed index & late-interaction reranking
+
+The classic **cheap-recall-then-precise-rerank** pipeline, both from scratch:
+
+- **`HNSWPQIndex`** — an HNSW graph whose nodes are product-quantization *codes*,
+  not float32 vectors (FAISS's `HNSWPQ` idea). Query→node distance is asymmetric
+  (ADC); node→node construction uses a precomputed symmetric distance table so
+  building stays fast. **16–32× smaller** vector storage (375 KB → 12 KB for
+  1500×64d), trading recall by code width `m` / `ef_search`.
+- **`LateInteractionReranker`** — ColBERT-style MaxSim over per-token vectors,
+  applied to the top-N candidates. Recovers exact-term precision that pooled
+  vectors lose: on the benchmark, pooled retrieval ranks a long, diluted relevant
+  passage first **0%** of the time vs **100%** after MaxSim reranking.
+
+```python
+from vecdb.index import HNSWPQIndex
+from vecdb.rerank import rerank_hits
+
+idx = HNSWPQIndex(dim=64, m=8)          # 32x smaller than float32 HNSW
+idx.add_batch(ids, vectors)             # fits PQ codebooks on the first batch
+candidates = idx.search(query_vec, k=50)          # cheap, compressed recall
+top = rerank_hits(query_text, hits, embedder=emb) # precise MaxSim rerank
+```
+
+Run `python benchmarks/hnswpq_rerank_benchmark.py`.
+
 ## Semantic cache & parallel generation (LMCache-inspired)
 
 [LMCache](https://github.com/lmcache/lmcache) caches transformer **KV tensors** so
@@ -192,6 +220,20 @@ The design targets four objectives (full write-up in [`docs/architecture.md`](do
 | **Accuracy** | `hit_threshold` gates reuse; a `verify_band` flags borderline hits to revalidate |
 | **Stability** | deterministic thresholds + `ttl` staleness bounds |
 | **Memory** | int8 (4×) & product quantization (16–32×), `SemanticDedup` eviction, hot/warm tiers |
+
+Three of these are **self-optimising** (all opt-in, off by default):
+
+- **`PQVectorStore`** — stores cache keys as product-quantization codes (ADC search) → **256× smaller** keys (512-d) at ~1.0 self-recall. `cache = SemanticCache(store=PQVectorStore(dim))`.
+- **`AdaptiveGate`** — learns the hit-threshold online from a verification signal to hold a target precision (tightens on false hits, relaxes on correct ones).
+- **`QueryPrefetcher`** — a Markov model over cache keys predicts the next query and `warm()`s it into the hot tier (~0.80 prediction precision on sessionised streams).
+
+```python
+from vecdb.cache import SemanticCache, AdaptiveGate, QueryPrefetcher
+from vecdb.store import PQVectorStore
+cache = SemanticCache(embedder=emb, store=PQVectorStore(emb.dim),
+                      gate=AdaptiveGate(target_precision=0.95),
+                      prefetcher=QueryPrefetcher())
+```
 
 **Pluggable store** — the cache runs on the built-in engine or on real ChromaDB
 through one `VectorStore` interface:
