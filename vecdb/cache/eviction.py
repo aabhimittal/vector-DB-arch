@@ -26,7 +26,7 @@ __all__ = ["CacheEntry", "EvictionPolicy", "LRU", "LFU", "TTLPolicy", "SemanticD
 @dataclass
 class CacheEntry:
     key: str
-    vector: np.ndarray
+    vector: np.ndarray | None  # None unless the eviction policy needs embeddings
     payload: object
     size_bytes: int
     created_at: float = field(default_factory=time.time)
@@ -39,6 +39,11 @@ class CacheEntry:
 
 
 class EvictionPolicy(ABC):
+    #: Whether this policy reads ``CacheEntry.vector``. When False, the cache can
+    #: skip storing the full embedding per entry (the PQ store already holds it
+    #: compressed), which is what makes PQVectorStore's memory win real.
+    needs_vectors: bool = False
+
     @abstractmethod
     def select_victims(self, entries: Iterable[CacheEntry], n: int) -> list[str]:
         """Choose up to ``n`` keys to evict."""
@@ -86,6 +91,8 @@ class SemanticDedup(EvictionPolicy):
     that recency/frequency policies leave on the table when many paraphrases of a
     query cache essentially the same context.
     """
+
+    needs_vectors = True  # this policy compares embeddings, so entries must keep them
 
     def __init__(self, threshold: float = 0.97) -> None:
         self.threshold = threshold

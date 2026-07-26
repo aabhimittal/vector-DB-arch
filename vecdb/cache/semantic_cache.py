@@ -30,12 +30,18 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from ..embeddings import Embedder, HashingEmbedder
 from ..store import VecDBStore, VectorStore
 from .eviction import CacheEntry, EvictionPolicy, LRU
 from .tiers import TieredStore
+
+if TYPE_CHECKING:  # avoid a runtime import cycle; used only for type hints
+    from .adaptive_gate import AdaptiveGate
+    from .prefetch import QueryPrefetcher
 
 __all__ = ["CacheResult", "CacheStats", "SemanticCache"]
 
@@ -88,6 +94,8 @@ class SemanticCache:
         max_bytes: int | None = None,
         eviction: EvictionPolicy | None = None,
         warm_dir: str | None = None,
+        gate: "AdaptiveGate | None" = None,
+        prefetcher: "QueryPrefetcher | None" = None,
     ) -> None:
         self.embedder = embedder or HashingEmbedder()
         # An empty VectorStore is falsy (__len__==0); use `is not None` so a valid
@@ -95,6 +103,9 @@ class SemanticCache:
         self.store = store if store is not None else VecDBStore(self.embedder.dim)
         if self.store.dim != self.embedder.dim:
             raise ValueError("store.dim must match embedder.dim")
+        # Optional self-tuning threshold (AdaptiveGate) and predictive prefetcher.
+        self.gate = gate
+        self.prefetcher = prefetcher
         self.hit_threshold = hit_threshold
         # A hit in [hit_threshold - verify_band, hit_threshold) is flagged for
         # optional revalidation instead of being trusted outright.
@@ -129,7 +140,8 @@ class SemanticCache:
             return CacheResult(hit=False)
         top = hits[0]
         entry = self._entries.get(top.id)
-        threshold = self.hit_threshold
+        # The AdaptiveGate, when present, owns the threshold and tunes it online.
+        threshold = self.gate.threshold if self.gate is not None else self.hit_threshold
         floor = threshold - self.verify_band
         if entry is None or self._expired(entry) or top.score < floor:
             if entry is not None and self._expired(entry):
@@ -143,9 +155,25 @@ class SemanticCache:
         self.stats.hits += 1
         if needs_verify:
             self.stats.verify_hits += 1
+        if self.prefetcher is not None:
+            self.prefetcher.observe(top.id)
         return CacheResult(
             hit=True, payload=payload, score=top.score, key=top.id, needs_verify=needs_verify
         )
+
+    def verify(self, correct: bool) -> None:
+        """Feed a correctness signal for the last hit back to the AdaptiveGate."""
+        if self.gate is not None:
+            self.gate.record(correct)
+
+    def predict_next(self) -> list[str]:
+        """Keys the prefetcher expects next; warm them with :meth:`warm`."""
+        return self.prefetcher.predict() if self.prefetcher is not None else []
+
+    def warm(self, keys) -> None:
+        """Promote the given cache keys into the hot tier ahead of demand."""
+        for key in keys:
+            self.tiers.get(key)  # a hot/warm read promotes the payload to hot
 
     # -------------------------------------------------------------------- write
     def put(self, query: str | np.ndarray, payload: Any, metadata: dict | None = None) -> str:
@@ -155,8 +183,13 @@ class SemanticCache:
         size = _estimate_bytes(payload)
         self.store.upsert([key], vec.reshape(1, -1), [metadata or {}])
         self.tiers.put(key, payload)
-        self._entries[key] = CacheEntry(key, vec, None, size)
+        # Keep the full embedding in the entry only if the policy compares vectors;
+        # otherwise the PQ store already holds it (compressed) and this would double it.
+        kept_vec = vec if self.eviction.needs_vectors else None
+        self._entries[key] = CacheEntry(key, kept_vec, None, size)
         self._total_bytes += size
+        if self.prefetcher is not None:
+            self.prefetcher.observe(key)  # track served-key sequence on misses too
         self._enforce_budget()
         return key
 

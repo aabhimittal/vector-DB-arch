@@ -100,8 +100,8 @@ implements the parts that actually separate a production retrieval engine from a
 | `vecdb/bm25.py` | BM25 sparse lexical index with an inverted index |
 | `vecdb/fusion.py` | Reciprocal Rank Fusion (weighted) |
 | `vecdb/database.py` | `Collection` / `Database`, hybrid query, persistence |
-| `vecdb/store/` | Backend-agnostic `VectorStore` (built-in + optional ChromaDB) |
-| `vecdb/cache/` | Semantic cache, quantization, eviction, tiering, chunk-artifact reuse |
+| `vecdb/store/` | Backend-agnostic `VectorStore` (built-in, PQ-compressed, optional ChromaDB) |
+| `vecdb/cache/` | Semantic cache, quantization, eviction, tiering, adaptive gate, prefetch |
 | `vecdb/parallel/` | Diffusion-style decoding + retrieval/generation pipeline |
 
 ---
@@ -121,7 +121,7 @@ Requires Python ≥ 3.10.
 ```bash
 python examples/quickstart.py          # dense vs sparse vs hybrid search
 python benchmarks/recall_benchmark.py  # HNSW recall & selectivity vs brute force
-pytest -q                              # 56 tests (+1 skipped without chromadb)
+pytest -q                              # 77 tests (+1 skipped without chromadb)
 ```
 
 ### Using real semantic embeddings
@@ -192,6 +192,20 @@ The design targets four objectives (full write-up in [`docs/architecture.md`](do
 | **Accuracy** | `hit_threshold` gates reuse; a `verify_band` flags borderline hits to revalidate |
 | **Stability** | deterministic thresholds + `ttl` staleness bounds |
 | **Memory** | int8 (4×) & product quantization (16–32×), `SemanticDedup` eviction, hot/warm tiers |
+
+Three of these are **self-optimising** (all opt-in, off by default):
+
+- **`PQVectorStore`** — stores cache keys as product-quantization codes (ADC search) → **256× smaller** keys (512-d) at ~1.0 self-recall. `cache = SemanticCache(store=PQVectorStore(dim))`.
+- **`AdaptiveGate`** — learns the hit-threshold online from a verification signal to hold a target precision (tightens on false hits, relaxes on correct ones).
+- **`QueryPrefetcher`** — a Markov model over cache keys predicts the next query and `warm()`s it into the hot tier (~0.80 prediction precision on sessionised streams).
+
+```python
+from vecdb.cache import SemanticCache, AdaptiveGate, QueryPrefetcher
+from vecdb.store import PQVectorStore
+cache = SemanticCache(embedder=emb, store=PQVectorStore(emb.dim),
+                      gate=AdaptiveGate(target_precision=0.95),
+                      prefetcher=QueryPrefetcher())
+```
 
 **Pluggable store** — the cache runs on the built-in engine or on real ChromaDB
 through one `VectorStore` interface:

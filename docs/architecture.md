@@ -52,6 +52,37 @@ context cannot linger indefinitely and behaviour is reproducible run to run.
 - *Tiering* (`cache/tiers.py`): a bounded hot RAM tier spills cold payloads to a
   warm disk tier instead of discarding them.
 
+## 2b. Three self-optimising cache features
+
+Beyond the static mechanisms above, the cache carries three adaptive components,
+each targeting one objective and wired into `SemanticCache` as optional pieces
+(all off by default, so existing behaviour is unchanged):
+
+**`PQVectorStore` — memory.** A `VectorStore` that keeps each cached-query key as
+product-quantization *codes* instead of a float32 vector and searches them with
+asymmetric distance (ADC). It trains its codebooks once ``train_size`` keys have
+accumulated, then frees the originals. Measured **256× smaller** keys (512-d,
+m=8) at ~1.0 self-recall on the benchmark. To make the win real end-to-end, an
+eviction policy now declares `needs_vectors`; when it's `False` (LRU/LFU/TTL) the
+cache no longer duplicates the full embedding inside each entry.
+
+**`AdaptiveGate` — accuracy/stability.** The hit-threshold is not a constant to
+guess but a value to *learn*. Each verified hit (the caller reports whether the
+reused answer was actually correct) nudges the threshold to hold a target
+precision: false hits tighten it, sustained correct hits relax it to win back
+hit-rate. It converges from 0.80 toward the precision-holding threshold on the
+benchmark (≈0.84 achieved vs 0.85 target). It's a proportional controller over an
+EMA precision estimate — cheap, deterministic, bounded.
+
+**`QueryPrefetcher` — latency/throughput.** RAG query streams are sessionised, so
+the next query is often predictable. A first-order Markov model over cache keys
+("after A, which key came next?") names the likely-next keys on each lookup, and
+`SemanticCache.warm()` promotes them into the hot tier before they're asked for —
+turning would-be cold (warm-tier/disk) hits into hot ones. ~0.80 prediction
+precision on a sessionised stream in the benchmark.
+
+`benchmarks/novel_features_benchmark.py` exercises all three.
+
 ## 3. Store adapter: vecdb and ChromaDB
 
 Everything talks to the `VectorStore` interface (`store/base.py`). `VecDBStore`
