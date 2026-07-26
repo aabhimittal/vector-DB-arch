@@ -163,5 +163,20 @@ class ProductQuantizer:
         codes = np.asarray(codes).reshape(-1, self.m)
         return table[np.arange(self.m), codes].sum(1)
 
+    def symmetric_tables(self) -> np.ndarray:
+        """Precomputed code<->code (SDC) tables: squared-L2 between every pair of
+        centroids per subspace, shape ``(m, ksub, ksub)``.
+
+        With these, the distance between two *coded* vectors is ``m`` table lookups
+        (one per subspace) instead of decoding both -- the key to a fast
+        graph-construction path in :class:`~vecdb.index.hnsw_pq.HNSWPQIndex`.
+        """
+        tables = np.empty((self.m, self.ksub, self.ksub), dtype=np.float32)
+        for j in range(self.m):
+            cb = self.codebooks[j]                     # (ksub, dsub)
+            sq = (cb ** 2).sum(1)
+            tables[j] = sq[:, None] + sq[None, :] - 2.0 * (cb @ cb.T)
+        return np.maximum(tables, 0.0)                 # clamp tiny negatives
+
     def bytes_per_vector(self) -> int:
         return self.m  # one byte per sub-quantizer at nbits=8

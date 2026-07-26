@@ -96,7 +96,9 @@ implements the parts that actually separate a production retrieval engine from a
 | `vecdb/embeddings.py` | `Embedder` interface, offline hashing embedder, optional transformers |
 | `vecdb/chunking.py` | Fixed, recursive, and adaptive **semantic** chunkers |
 | `vecdb/index/hnsw.py` | **HNSW** graph index from scratch |
+| `vecdb/index/hnsw_pq.py` | **HNSW-PQ**: product-quantized, memory-compressed HNSW |
 | `vecdb/index/flat.py` | Exact brute-force index (ground truth / small collections) |
+| `vecdb/rerank/` | ColBERT-style late-interaction (MaxSim) reranking |
 | `vecdb/bm25.py` | BM25 sparse lexical index with an inverted index |
 | `vecdb/fusion.py` | Reciprocal Rank Fusion (weighted) |
 | `vecdb/database.py` | `Collection` / `Database`, hybrid query, persistence |
@@ -121,7 +123,7 @@ Requires Python ≥ 3.10.
 ```bash
 python examples/quickstart.py          # dense vs sparse vs hybrid search
 python benchmarks/recall_benchmark.py  # HNSW recall & selectivity vs brute force
-pytest -q                              # 77 tests (+1 skipped without chromadb)
+pytest -q                              # 88 tests (+1 skipped without chromadb)
 ```
 
 ### Using real semantic embeddings
@@ -160,6 +162,32 @@ selectivity metric above is the honest, size-independent view of why the graph
 index wins.
 
 ---
+
+## Memory-compressed index & late-interaction reranking
+
+The classic **cheap-recall-then-precise-rerank** pipeline, both from scratch:
+
+- **`HNSWPQIndex`** — an HNSW graph whose nodes are product-quantization *codes*,
+  not float32 vectors (FAISS's `HNSWPQ` idea). Query→node distance is asymmetric
+  (ADC); node→node construction uses a precomputed symmetric distance table so
+  building stays fast. **16–32× smaller** vector storage (375 KB → 12 KB for
+  1500×64d), trading recall by code width `m` / `ef_search`.
+- **`LateInteractionReranker`** — ColBERT-style MaxSim over per-token vectors,
+  applied to the top-N candidates. Recovers exact-term precision that pooled
+  vectors lose: on the benchmark, pooled retrieval ranks a long, diluted relevant
+  passage first **0%** of the time vs **100%** after MaxSim reranking.
+
+```python
+from vecdb.index import HNSWPQIndex
+from vecdb.rerank import rerank_hits
+
+idx = HNSWPQIndex(dim=64, m=8)          # 32x smaller than float32 HNSW
+idx.add_batch(ids, vectors)             # fits PQ codebooks on the first batch
+candidates = idx.search(query_vec, k=50)          # cheap, compressed recall
+top = rerank_hits(query_text, hits, embedder=emb) # precise MaxSim rerank
+```
+
+Run `python benchmarks/hnswpq_rerank_benchmark.py`.
 
 ## Semantic cache & parallel generation (LMCache-inspired)
 
